@@ -106,7 +106,17 @@ try {
     if (-not $buildTools) { throw 'Android build-tools with apksigner are required to verify the APK.' }
     Invoke-Checked (Join-Path $buildTools.FullName 'apksigner.bat') @('verify', '--verbose', '--print-certs', $artifactPath)
 
-    $checksum = (Get-FileHash -LiteralPath $artifactPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    # Windows PowerShell launched by npm can inherit a PowerShell 7 module path
+    # without Get-FileHash. Stream the APK through the built-in .NET hash API.
+    $hasher = [System.Security.Cryptography.SHA256]::Create()
+    $apkStream = [IO.File]::OpenRead($artifactPath)
+    try {
+        $checksum = [BitConverter]::ToString($hasher.ComputeHash($apkStream)).Replace('-', '').ToLowerInvariant()
+    }
+    finally {
+        $apkStream.Dispose()
+        $hasher.Dispose()
+    }
     [IO.File]::WriteAllText("$artifactPath.sha256", "$checksum  steam-achievements-test.apk" + [Environment]::NewLine)
     Write-Host "Test APK: $artifactPath"
     Write-Host "SHA256: $checksum"

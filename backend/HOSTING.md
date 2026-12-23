@@ -93,6 +93,68 @@ No local database, Redis, GPU, media transcoder, Android SDK, or Metro server is
 required by the current backend. Native media uploads and playback go directly
 between the phone and R2 using signed URLs.
 
+## Compatible video copies
+
+Deploy the backend first, then release the web and Android clients and the
+updated Steam Achievement Notifier (SAN). Verify the public endpoint with
+`GET /api/media/san/playback-config`. It returns version `h264-1080p-v1`
+and a storage fingerprint. The deployment uses the existing R2 settings and
+needs no FFmpeg installation, migration or additional service.
+
+For a pre-merge deployment, build the backend from the chosen feature branch
+or commit using the commands above or the included Dockerfile. Pushing a
+feature branch does not publish the production image. The Backend image
+workflow tags its output as `master` even on manual runs.
+
+For new recordings, SAN uploads the original first. Its signed original video
+upload allows up to 1 GiB. SAN runs FFmpeg on the recording PC and attaches a
+second MP4 up to 1920 × 1080 at 60 fps with H.264 SDR video and stereo AAC
+when audio is present. Linux reuses the local playback copy. Both uploads
+go directly to R2. The API signs the exact file size for each PUT. Playback
+copies, manual video uploads and multipart form uploads retain the 100 MiB
+video limit. Image uploads retain the 50 MiB limit. An oversized original
+cannot receive a playback copy.
+The original upload ticket includes a private token that binds the second PUT
+to that upload. Keep the token and signed URLs out of logs.
+
+The API continues to return the signed original in `url`. It also signs
+`compatibleUrl` when a matching copy exists and returns `originalVideo` when
+SAN identified the original AV1 stream. Clients select the quality locally.
+Copies live under the achievement's `playback/` prefix, keyed by original
+filename and ETag. Replacing the original invalidates its old copy immediately.
+Deleting the original through the viewer removes its playback copies too.
+
+### Existing recordings
+
+Existing recordings are unchanged on deployment. Backfill is optional.
+
+Run these commands **on the recording PC** from `backend/`, with Node 22,
+the R2 settings in the environment or `backend/.env`, and the compiled SAN
+fork in a sibling checkout. Build SAN with `npx tsc` inside its project.
+The encoder uses FFmpeg with zscale, tonemap, libx264 and optionally NVENC.
+Install FFmpeg and ffprobe on PATH or set `SAV_FFMPEG_PATH` and
+`SAV_FFPROBE_PATH`. Use a recent ffprobe that reports AV1
+`mime_codec_string` for Auto to identify compatible original streams.
+
+```powershell
+npm run build
+$owner = 'YOUR_17_DIGIT_STEAM_ID'
+$folder = Join-Path $HOME 'Videos/trophies-videos'
+$api = 'https://your-deployed-host.example/api'
+npm run backfill:playback -- --owner $owner --folder $folder
+npm run backfill:playback -- --owner $owner --folder $folder --api $api --upload
+```
+
+The first invocation only lists and matches files. The second verifies that
+the HTTPS API supports this playback version and points at the same storage.
+It then encodes matching videos one at a time, rechecks each original and
+uploads only new copies. Rerunning skips verified existing keys. For a
+different SAN checkout, pass `--encoder PATH_TO_DIST/app/savvideo.js`.
+Matching requires the same file size and a single-part R2 ETag equal to the
+local MD5. Multipart, edited and missing recordings are skipped. Supply the
+exact original file to include a previously unmatched video. No original
+is uploaded or replaced by this command.
+
 ## Verify and reconnect the app
 
 ```bash

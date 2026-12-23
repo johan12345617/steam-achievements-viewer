@@ -4,20 +4,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
-import { useVideoPlayer, VideoView } from 'expo-video';
-import { cssInterop } from 'nativewind';
+import { AchievementVideo } from '../components/AchievementVideo';
 import { useAuth } from '../auth/AuthContext';
 import { Art, Button, DetailHeader, Empty, Icon, LoadError, Loading, ModeBanner, Notice, Screen, SectionTitle } from '../components/ui';
 import { dateLabel, errorMessage, useLoad } from '../lib/data';
 import { AchievementMedia, RootStackParams } from '../lib/types';
-
-cssInterop(VideoView, { className: 'style' });
-const StyledVideoView = VideoView as React.ComponentType<React.ComponentProps<typeof VideoView> & { className?: string }>;
-
-function VideoPlayer({ uri }: { uri: string }) {
-  const player = useVideoPlayer(uri);
-  return <StyledVideoView player={player} nativeControls fullscreenOptions={{ enable: true }} contentFit="contain" className="h-full w-full" />;
-}
 
 interface UploadTicket { media: AchievementMedia; uploadUrl: string; headers: Record<string, string> }
 
@@ -93,7 +84,7 @@ export default function AchievementScreen({ route, navigation }: NativeStackScre
   </View></ScrollView>
     <Modal visible={!!selected} animationType="fade" onRequestClose={() => setSelected(null)} presentationStyle="fullScreen"><SafeAreaView className="flex-1 bg-steam-dark">
       <View className="flex-row items-center justify-between px-4 py-2"><Text numberOfLines={1} className="flex-1 text-lg font-semibold text-white">{selected?.type === 'video' ? 'Your video' : 'Your photo'}</Text><Pressable accessibilityRole="button" accessibilityLabel="Close viewer" onPress={() => setSelected(null)} className="min-h-12 min-w-12 items-center justify-center"><Icon name="close" size={28} /></Pressable></View>
-      <View className="flex-1">{selected ? selected.type === 'image' ? <Image accessibilityLabel={selected.caption || 'Saved achievement photo'} source={{ uri: selected.url }} resizeMode="contain" className="h-full w-full" /> : <VideoPlayer uri={selected.url} /> : null}</View>
+      <View className="flex-1">{selected ? selected.type === 'image' ? <Image accessibilityLabel={selected.caption || 'Saved achievement photo'} source={{ uri: selected.url }} resizeMode="contain" className="h-full w-full" /> : <AchievementVideo key={selected.id} media={selected} /> : null}</View>
       <View className="gap-3 p-5"><Text className="text-sm text-steam-text">{selected?.caption || selected?.filename || achievement.displayName}</Text><Button danger busy={removing} disabled={uploading} icon="trash-outline" onPress={() => { if (selected) remove(selected); }}>Delete moment</Button></View>
     </SafeAreaView></Modal>
   </Screen>;

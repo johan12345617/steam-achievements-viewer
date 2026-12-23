@@ -10,8 +10,26 @@ A full-stack achievement tracker for Steam and RetroAchievements. Browse your ga
 - View unlocked, locked, and hidden achievements with global completion percentages
 - Connect a RetroAchievements username and browse progress by game
 - Upload and view achievement images or videos using Cloudflare R2
+- Choose Auto, Original or 1080p for replays with an H.264 copy
 - Responsive Steam-inspired interface built with Tailwind CSS
 
+## Achievement video playback
+
+Auto checks the original AV1 stream's codec, dimensions, frame rate and bitrate
+before loading a video. The browser checks Media Capabilities and monitors
+dropped frames. The Android app checks the device's hardware decoder and HDR
+support. When support is uncertain, Auto chooses the H.264 copy. You can also
+choose either quality manually. Only the selected file is downloaded.
+
+Steam Achievement Notifier (SAN) uploads the unchanged original up to 1 GiB
+and attaches an H.264 SDR MP4 up to 1080p60 and 100 MiB. SAN runs FFmpeg on
+the recording PC. Linux reuses the local playback copy. The original stays
+available while SAN prepares and uploads the second file.
+Manual website and phone uploads remain single files until a matching copy is
+added. Existing single-file uploads and older clients continue to work.
+
+See [video deployment and existing recordings](backend/HOSTING.md#compatible-video-copies)
+for rollout, prerequisites and the local backfill command.
 
 ## Prerequisites
 

@@ -1,3 +1,5 @@
+import type { OriginalVideo } from '../playback';
+
 export interface MediaEntity {
   id: string;
   achievementApiName: string;
@@ -5,6 +7,8 @@ export interface MediaEntity {
   appId: number;
   type: 'image' | 'video';
   url: string;
+  compatibleUrl?: string;
+  originalVideo?: OriginalVideo;
   thumbnailUrl: string | null;
   caption: string | null;
   filename: string;

@@ -17,6 +17,23 @@ The app offers Steam sign-in, read-only public Steam profile lookup, and a clear
 labeled offline demo. It includes progress, Steam/RetroAchievements libraries,
 achievement details, and signed-in photo/video uploads and playback.
 
+## Achievement video quality
+
+For clips with a signed `compatibleUrl`, the player offers **Auto**, **Original**
+and **1080p**. Auto waits for the capability check before opening either URL.
+The local Android module checks the original AV1 profile, level, dimensions,
+frame rate and bitrate against hardware decoders and their published performance
+points. HDR10 clips also require a compatible decoder and display. These checks
+estimate decoding performance. Connection speed and other device load can still
+affect playback.
+
+Unknown capabilities, unrecognized metadata, a slow check, or a playback error
+on the original in Auto select the H.264 copy. Manual choices stay in effect for
+that viewer session. A clip without a compatible copy still uses its original URL.
+Expo Go, iOS and builds missing the Android module use 1080p in Auto when
+available. Rebuild the APK to include native changes under
+`modules/video-capabilities`.
+
 ## Environment configuration
 
 Run commands from `mobile/`:
@@ -101,6 +118,11 @@ artifacts are ignored. Explicit paths can also be supplied:
 ./scripts/build-android.ps1 -JavaHome 'C:/path/to/jdk-17' -AndroidSdk 'C:/path/to/Android/Sdk'
 ```
 
+On Windows, if Reanimated repeatedly regenerates `build.ninja` and reports
+that the manifest is still dirty, check for long paths in the build directory.
+A short checkout path or Ninja 1.13.2 in the project-local Android SDK's
+`cmake/3.22.1/bin` can resolve this issue with the bundled Ninja 1.10.2.
+
 An optional Expo EAS preview profile is provided in `eas.json`:
 `eas build --platform android --profile preview`. It requires your Expo account
 and project setup; the local build does not. For a cloud build, provide the same
@@ -120,7 +142,8 @@ npm run export:android
 requires the installed APK. Expo Go is not the acceptance environment for the
 custom auth callback scheme. Backend validation: `npm test` from `backend/`.
 
-Automated tests cover callback URI/state/expiry, PKCE encoding, invalid and revoked
+Automated tests cover AV1 playback selection, fallback, manual quality choices,
+callback URI/state/expiry, PKCE encoding, invalid and revoked
 sessions, API origin restrictions, bearer headers, missing-server-update errors,
 and the backend's full HTTP code-exchange transaction. Backend tests replace only
 the upstream Steam verification provider; there is no production mock-login route.

@@ -1,15 +1,24 @@
 import {
   Component,
+  ElementRef,
   Input,
+  NgZone,
   Output,
   EventEmitter,
   signal,
   computed,
+  effect,
+  inject,
+  input,
+  viewChild,
   OnInit,
   HostListener,
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { toObservable, toSignal } from '@angular/core/rxjs-interop';
+import { switchMap } from 'rxjs';
 import { AchievementMedia } from '../../models/steam.models';
+import { resolveVideo, watchFrameDrops } from './video-playback';
 
 @Component({
   selector: 'app-media-viewer',
@@ -51,7 +60,8 @@ import { AchievementMedia } from '../../models/steam.models';
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                     d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                 </svg>
-                <span class="text-xs font-semibold text-purple-400 uppercase tracking-wider">Video</span>
+                <span class="text-xs font-semibold text-purple-400 uppercase tracking-wider"
+                  [class.max-sm:hidden]="currentItem().compatibleUrl">Video</span>
               }
             </div>
 
@@ -61,9 +71,22 @@ import { AchievementMedia } from '../../models/steam.models';
           </div>
 
           <!-- Counter + actions -->
-          <div class="flex items-center gap-3 flex-shrink-0">
-            @if (media.length > 1) {
-              <span class="text-steam-muted text-xs">{{ currentIndex() + 1 }} / {{ media.length }}</span>
+          <div class="flex items-center gap-2 sm:gap-3 flex-shrink-0">
+            @if (playback(); as video) {
+              @if (video.hasAlternative) {
+                <select #picker aria-label="Video quality"
+                  class="h-8 max-w-32 bg-steam-card text-steam-text border border-steam-border rounded-lg px-1 text-xs focus:border-steam-accent"
+                  [value]="video.quality()"
+                  (keydown)="$event.stopPropagation()"
+                  (change)="video.select(picker.value, player()?.nativeElement)">
+                  <option value="auto">{{ video.autoLabel() }}</option>
+                  <option value="original">Original</option>
+                  <option value="1080p">1080p</option>
+                </select>
+              }
+            }
+            @if (media().length > 1) {
+              <span class="text-steam-muted text-xs">{{ currentIndex() + 1 }} / {{ media().length }}</span>
             }
             <button
               (click)="toggleFullscreen($event)"
@@ -138,11 +161,14 @@ import { AchievementMedia } from '../../models/steam.models';
           }
 
           <!-- Video viewer -->
-          @if (currentItem().type === 'video') {
-            <video
-              [src]="currentItem().url"
+          @if (playback(); as video) {
+            <video #player
+              [autoplay]="video.autoplay"
+              [src]="video.url()"
               controls
-              autoplay
+              playsinline
+              (loadedmetadata)="video.onMetadata(player)"
+              (error)="video.fallBack(player)"
               [ngClass]="isFullscreen()
                 ? 'max-w-full max-h-full outline-none'
                 : 'max-w-full max-h-[70vh] outline-none'"
@@ -150,17 +176,19 @@ import { AchievementMedia } from '../../models/steam.models';
             >
               Your browser does not support the video tag.
             </video>
+          } @else if (currentItem().type === 'video') {
+            <span role="status" class="text-sm text-steam-muted">Loading video…</span>
           }
         </div>
 
         <!-- Thumbnail strip (only when more than 1 item) -->
-        @if (media.length > 1) {
+        @if (media().length > 1) {
           <div
             [ngClass]="isFullscreen()
               ? 'flex items-center gap-3 p-3 bg-steam-darker/90 border-t border-steam-border overflow-x-auto'
               : 'flex items-center gap-3 p-3 bg-steam-darker/90 border border-steam-border rounded-b-2xl overflow-x-auto'"
           >
-            @for (item of media; track item.id; let i = $index) {
+            @for (item of media(); track item.id; let i = $index) {
               <button
                 (click)="goTo(i)"
                 class="flex-shrink-0 w-28 h-14 rounded-lg overflow-hidden border-2 transition-all duration-200 relative bg-steam-card"
@@ -203,16 +231,38 @@ import { AchievementMedia } from '../../models/steam.models';
   `,
 })
 export class MediaViewerComponent implements OnInit {
-  @Input({ required: true }) media: AchievementMedia[] = [];
+  readonly media = input.required<AchievementMedia[]>();
   @Input() startIndex = 0;
   @Output() close = new EventEmitter<void>();
 
   currentIndex = signal(0);
   isFullscreen = signal(false);
 
-  currentItem = computed(() => this.media[this.currentIndex()]);
+  currentItem = computed(() => this.media()[this.currentIndex()]);
   hasPrev = computed(() => this.currentIndex() > 0);
-  hasNext = computed(() => this.currentIndex() < this.media.length - 1);
+  hasNext = computed(() => this.currentIndex() < this.media().length - 1);
+
+  readonly player = viewChild<ElementRef<HTMLVideoElement>>('player');
+  private readonly selectedVideo = toSignal(toObservable(this.currentItem).pipe(switchMap(resolveVideo)));
+  readonly playback = computed(() => {
+    const selected = this.selectedVideo();
+    return selected?.item === this.currentItem() ? selected : null;
+  });
+
+  constructor() {
+    const zone = inject(NgZone);
+    effect(onCleanup => {
+      const video = this.playback();
+      const player = this.player()?.nativeElement;
+      const fps = video?.item.originalVideo?.frameRate;
+      if (!player || !fps || !video?.canFallBack()) return;
+
+      // Keep frequent frame samples outside Angular change detection.
+      const stop = zone.runOutsideAngular(() =>
+        watchFrameDrops(player, fps, () => zone.run(() => video.fallBack(player))));
+      onCleanup(stop);
+    });
+  }
 
   ngOnInit(): void {
     this.currentIndex.set(this.startIndex);

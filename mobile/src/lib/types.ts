@@ -84,12 +84,22 @@ export interface RetroGameDetail {
   }[];
 }
 
+export interface OriginalVideo {
+  codec: string;
+  width: number;
+  height: number;
+  frameRate: number;
+  bitrate: number;
+}
+
 export interface AchievementMedia {
   id: string;
   achievementApiName: string;
   appId: number;
   type: 'image' | 'video';
   url: string;
+  compatibleUrl?: string;
+  originalVideo?: OriginalVideo;
   thumbnailUrl?: string;
   filename?: string;
   caption?: string;

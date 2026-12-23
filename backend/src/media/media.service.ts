@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   InternalServerErrorException,
   Logger,
@@ -17,9 +18,14 @@ import {
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { MediaEntity } from './entities/media.entity';
+import {
+  CompatibleUpload, findPlayback, MAX_VIDEO_SIZE, normalizeETag, playbackConfig, playbackKey, playbackPrefix,
+} from './playback';
+import { createHash, randomBytes } from 'node:crypto';
 import * as path from 'path';
 
 export interface CreateMediaUploadInput {
+  allowCompatible?: boolean;
   ownerSteamId: string;
   achievementApiName: string;
   appId: number;
@@ -42,6 +48,7 @@ export interface DirectMediaUploadInput {
 
 export interface MediaUploadTicket {
   media: MediaEntity;
+  compatibleToken?: string;
   uploadUrl: string;
   headers: Record<string, string>;
   expiresInSeconds: number;
@@ -58,6 +65,43 @@ export class MediaService {
   private s3Client: S3Client | null = null;
 
   constructor(private readonly configService: ConfigService) {}
+
+  playbackConfig() {
+    this.assertR2Configured();
+    return playbackConfig(this.configService.get<string>('R2_ACCOUNT_ID'), this.bucketName);
+  }
+
+  async createCompatibleUploadTicket(owner: string, id: string, input: CompatibleUpload) {
+    const parts = this.parseMediaId(id);
+    if (!parts || parts.ownerSteamId !== owner || parts.type !== 'video') {
+      throw new NotFoundException('Original video not found');
+    }
+    const { sizeBytes, compatibleToken, originalVideo } = input;
+    const tag = normalizeETag(input.sourceETag);
+    if (!tag || !Number.isSafeInteger(sizeBytes) || sizeBytes <= 0 || sizeBytes > MAX_VIDEO_SIZE ||
+        typeof compatibleToken !== 'string' || !/^[a-f0-9]{64}$/.test(compatibleToken)) {
+      throw new BadRequestException('Invalid compatible video upload');
+    }
+    const key = playbackKey(parts.objectKey, tag, originalVideo);
+    const source = await this.assertUploadedObjectExists(parts.objectKey);
+    if (source.Metadata?.playback !== createHash('sha256').update(compatibleToken).digest('hex') ||
+        normalizeETag(source.ETag) !== tag) {
+      throw new ConflictException('Original upload does not match');
+    }
+
+    const headers = { 'Content-Type': 'video/mp4', 'If-None-Match': '*' };
+    const uploadUrl = await getSignedUrl(this.client, new PutObjectCommand({
+      Bucket: this.bucketName,
+      Key: key,
+      ContentType: headers['Content-Type'],
+      ContentLength: sizeBytes,
+      IfNoneMatch: '*',
+    }), {
+      expiresIn: SIGNED_UPLOAD_EXPIRES_SECONDS,
+      signableHeaders: new Set(['content-type', 'content-length', 'if-none-match']),
+    });
+    return { uploadUrl, headers, expiresInSeconds: SIGNED_UPLOAD_EXPIRES_SECONDS };
+  }
 
   async createUploadTicket(input: CreateMediaUploadInput): Promise<MediaUploadTicket> {
     this.assertR2Configured();
@@ -79,22 +123,33 @@ export class MediaService {
     });
 
     const metadata = this.buildObjectMetadata(media);
+    // A Steam ID alone cannot authorize attaching a copy to an existing upload.
+    const compatibleToken = input.type === 'video' && input.allowCompatible
+      ? randomBytes(32).toString('hex') : undefined;
+    if (compatibleToken) metadata.playback = createHash('sha256').update(compatibleToken).digest('hex');
     const uploadUrl = await getSignedUrl(
       this.client,
       new PutObjectCommand({
         Bucket: this.bucketName,
         Key: objectKey,
         ContentType: input.contentType,
+        ...(compatibleToken && { ContentLength: input.sizeBytes }),
         Metadata: metadata,
       }),
-      { expiresIn: SIGNED_UPLOAD_EXPIRES_SECONDS },
+      {
+        expiresIn: SIGNED_UPLOAD_EXPIRES_SECONDS,
+        ...(compatibleToken && { signableHeaders: new Set(['content-length', 'content-type']) }),
+        unhoistableHeaders: new Set(['x-amz-meta-playback']),
+      },
     );
 
     return {
       media,
+      ...(compatibleToken && { compatibleToken }),
       uploadUrl,
       headers: {
         'Content-Type': input.contentType,
+        ...(compatibleToken && { 'x-amz-meta-playback': metadata.playback }),
       },
       expiresInSeconds: SIGNED_UPLOAD_EXPIRES_SECONDS,
     };
@@ -119,7 +174,7 @@ export class MediaService {
       uploadedAt: new Date(),
     });
 
-    await this.client.send(
+    const uploaded = await this.client.send(
       new PutObjectCommand({
         Bucket: this.bucketName,
         Key: objectKey,
@@ -129,6 +184,7 @@ export class MediaService {
       }),
     );
 
+    if (input.type === 'video') await this.attachCurrentPlayback(media, uploaded.ETag);
     return this.withSignedUrls(media);
   }
 
@@ -138,7 +194,7 @@ export class MediaService {
       throw new NotFoundException(`Media item with id ${mediaId} not found`);
     }
 
-    await this.assertUploadedObjectExists(parts.objectKey);
+    const uploaded = await this.assertUploadedObjectExists(parts.objectKey);
     const media = this.createMediaEntity({
       ownerSteamId,
       achievementApiName: parts.achievementApiName,
@@ -147,8 +203,10 @@ export class MediaService {
       filename: parts.filename,
       objectKey: parts.objectKey,
       contentType: this.contentTypeFromFilename(parts.filename),
-      uploadedAt: new Date(),
+      sizeBytes: uploaded.ContentLength,
+      uploadedAt: uploaded.LastModified ?? new Date(),
     });
+    if (parts.type === 'video') await this.attachCurrentPlayback(media, uploaded.ETag);
     return this.withSignedUrls(media);
   }
 
@@ -176,10 +234,7 @@ export class MediaService {
     const byAchievement = new Map<string, _Object[]>();
 
     for (const object of objects) {
-      if (!object.Key || !object.Key.includes('/media/')) {
-        continue;
-      }
-      const match = object.Key.match(/^users\/[^/]+\/games\/\d+\/achievements\/([^/]+)\/media\/[^/]+$/);
+      const match = object.Key?.match(/^users\/[^/]+\/games\/\d+\/achievements\/([^/]+)\/(?:media\/[^/]+|playback\/.+)$/);
       if (!match) {
         continue;
       }
@@ -201,6 +256,12 @@ export class MediaService {
       throw new NotFoundException(`Media item with id ${mediaId} not found`);
     }
 
+    if (parts.type === 'video') {
+      const copies = await this.listObjects(playbackPrefix(parts.objectKey));
+      for (const copy of copies) {
+        if (copy.Key) await this.deleteR2Object(copy.Key);
+      }
+    }
     await this.deleteR2Object(parts.objectKey);
     return { deleted: true };
   }
@@ -211,7 +272,7 @@ export class MediaService {
     achievementApiName: string,
   ): Promise<MediaEntity[]> {
     const safeAchievement = this.safeKeySegment(achievementApiName);
-    const prefix = this.mediaPrefix(ownerSteamId, appId, safeAchievement);
+    const prefix = this.achievementPrefix(ownerSteamId, appId, safeAchievement);
     const objects = await this.listObjects(prefix);
     return this.pickAchievementMedia(ownerSteamId, appId, achievementApiName, objects);
   }
@@ -222,14 +283,15 @@ export class MediaService {
     achievementApiName: string,
     objects: _Object[],
   ): MediaEntity[] {
-    const latestImage = this.latestObjectByType(objects, 'image');
-    const latestVideo = this.latestObjectByType(objects, 'video');
+    const originals = objects.filter(object => /\/media\/[^/]+$/.test(object.Key ?? ''));
+    const latestImage = this.latestObjectByType(originals, 'image');
+    const latestVideo = this.latestObjectByType(originals, 'video');
     return [latestImage, latestVideo]
       .filter((object): object is _Object & { Key: string } => Boolean(object?.Key))
       .map((object) => {
         const filename = path.posix.basename(object.Key);
         const type = this.mediaTypeFromFilename(filename);
-        return this.createMediaEntity({
+        const media = this.createMediaEntity({
           ownerSteamId,
           achievementApiName,
           appId,
@@ -240,6 +302,8 @@ export class MediaService {
           sizeBytes: object.Size ?? 0,
           uploadedAt: object.LastModified ?? new Date(),
         });
+        if (type === 'video') Object.assign(media, findPlayback(object, objects));
+        return media;
       });
   }
 
@@ -311,13 +375,38 @@ export class MediaService {
         { expiresIn: SIGNED_READ_EXPIRES_SECONDS },
       );
       clone.thumbnailUrl = entity.type === 'image' ? clone.url : null;
+      if (entity.compatibleUrl) {
+        clone.compatibleUrl = await getSignedUrl(
+          this.client,
+          new GetObjectCommand({ Bucket: this.bucketName, Key: entity.compatibleUrl }),
+          { expiresIn: SIGNED_READ_EXPIRES_SECONDS },
+        );
+      }
     }
     return clone;
   }
 
-  private async assertUploadedObjectExists(objectKey: string): Promise<void> {
+  private async attachCurrentPlayback(media: MediaEntity, etag: string | undefined): Promise<void> {
+    const tag = normalizeETag(etag);
+    if (!tag || !media.objectKey) return;
+    const prefix = playbackPrefix(media.objectKey);
     try {
-      await this.client.send(
+      const copies = await this.listObjects(prefix);
+      Object.assign(media, findPlayback({ Key: media.objectKey, ETag: tag }, copies));
+      for (const copy of copies) {
+        // Never prune an in-flight replacement that completed after this upload.
+        if (copy.Key && !copy.Key.startsWith(prefix + tag + '/') && copy.LastModified < media.uploadedAt) {
+          await this.deleteR2Object(copy.Key);
+        }
+      }
+    } catch {
+      this.logger.warn('Could not refresh compatible copies. The original upload is available.');
+    }
+  }
+
+  private async assertUploadedObjectExists(objectKey: string) {
+    try {
+      return await this.client.send(
         new HeadObjectCommand({
           Bucket: this.bucketName,
           Key: objectKey,
@@ -336,17 +425,17 @@ export class MediaService {
           Key: key,
         }),
       );
-    } catch (err) {
-      this.logger.warn(`Could not delete R2 object ${key}: ${err?.message}`);
+    } catch {
+      throw new InternalServerErrorException('Could not delete media from storage. Please retry.');
     }
   }
 
-  private mediaPrefix(ownerSteamId: string, appId: number, achievementApiName: string): string {
-    return `users/${ownerSteamId}/games/${appId}/achievements/${achievementApiName}/media/`;
+  private achievementPrefix(ownerSteamId: string, appId: number, achievementApiName: string): string {
+    return `users/${ownerSteamId}/games/${appId}/achievements/${achievementApiName}/`;
   }
 
   private mediaObjectKey(ownerSteamId: string, appId: number, achievementApiName: string, filename: string): string {
-    return `${this.mediaPrefix(ownerSteamId, appId, achievementApiName)}${filename}`;
+    return `${this.achievementPrefix(ownerSteamId, appId, achievementApiName)}media/${filename}`;
   }
 
   private mediaId(objectKey: string): string {

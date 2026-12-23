@@ -62,6 +62,14 @@ export interface AchievementMedia {
   appId: number;
   type: 'image' | 'video';
   url: string;
+  compatibleUrl?: string;
+  originalVideo?: {
+    codec: string;
+    width: number;
+    height: number;
+    frameRate: number;
+    bitrate: number;
+  };
   thumbnailUrl?: string;
   caption?: string;
   filename?: string;

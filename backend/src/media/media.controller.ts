@@ -16,6 +16,7 @@ import {
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { Request } from 'express';
 import { MediaService, MediaUploadTicket } from './media.service';
+import { CompatibleUpload, MAX_VIDEO_SIZE } from './playback';
 import { MediaEntity } from './entities/media.entity';
 import { SteamSessionGuard } from '../auth/steam-session.guard';
 import { SteamSessionUser } from '../auth/steam-session';
@@ -31,7 +32,8 @@ const ALLOWED_MIME_TYPES = [
 ];
 
 const MAX_IMAGE_SIZE = 50 * 1024 * 1024;
-const MAX_VIDEO_SIZE = 100 * 1024 * 1024;
+// Only signed SAN originals go directly to R2 with this larger limit.
+const MAX_SAN_ORIGINAL_SIZE = 1024 * 1024 * 1024;
 
 interface CreateUploadTicketBody {
   appId: number | string;
@@ -69,6 +71,11 @@ type UploadedMediaFiles = Record<string, Array<{
 export class SanMediaController {
   constructor(private readonly mediaService: MediaService) {}
 
+  @Get('playback-config')
+  playbackConfig() {
+    return this.mediaService.playbackConfig();
+  }
+
   @Post('upload-url/:achievementApiName')
   async createUploadTicket(
     @Param('achievementApiName') achievementApiName: string,
@@ -85,7 +92,16 @@ export class SanMediaController {
       fileName: body.fileName,
       contentType: body.contentType,
       sizeBytes,
+      allowCompatible: type === 'video',
     });
+  }
+
+  @Post('compatible-upload-url/:mediaId')
+  createCompatibleUploadTicket(
+    @Param('mediaId') mediaId: string,
+    @Body() body: SanCompleteUploadBody & CompatibleUpload,
+  ) {
+    return this.mediaService.createCompatibleUploadTicket(this.resolveOwnerSteamId(body), mediaId, body);
   }
 
   @Post('complete/:mediaId')
@@ -189,9 +205,9 @@ export class SanMediaController {
       throw new BadRequestException('sizeBytes must be a valid positive number');
     }
 
-    const maxSize = type === 'image' ? MAX_IMAGE_SIZE : MAX_VIDEO_SIZE;
+    const maxSize = type === 'image' ? MAX_IMAGE_SIZE : MAX_SAN_ORIGINAL_SIZE;
     if (sizeBytes > maxSize) {
-      throw new BadRequestException(`File too large. Maximum size is ${Math.floor(maxSize / 1024 / 1024)}MB.`);
+      throw new BadRequestException(`File too large. Maximum size is ${maxSize / 1024 / 1024} MiB.`);
     }
     if (type === 'image' && !body.contentType.startsWith('image/')) {
       throw new BadRequestException('Selected media type does not match the file content type');
