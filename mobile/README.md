@@ -34,6 +34,26 @@ Expo Go, iOS and builds missing the Android module use 1080p in Auto when
 available. Rebuild the APK to include native changes under
 `modules/video-capabilities`.
 
+## Crash logs
+
+JavaScript crashes are saved on the device with the time, screen, message and
+stack; the last 10 are kept. A screen that fails to draw shows an error page and
+leaves the tabs usable. Other fatal errors still close the app, and the log is
+there on the next launch. Nothing is sent automatically. Open **Account → Crash
+log** to read, share or clear it. Query strings, bearer tokens and Steam IDs are
+removed before saving.
+
+Release stacks contain bundle positions. Each build also writes
+`artifacts/steam-achievements-test.map`; keep the map that belongs to the APK you
+installed, save the shared text as `crash.txt`, and run:
+
+```
+npm run --silent symbolicate < crash.txt
+```
+
+Crashes in native code (for example a video decoder) and out-of-memory kills are
+not in this log. Use `adb logcat -b crash` for those.
+
 ## Environment configuration
 
 Run commands from `mobile/`:

@@ -99,6 +99,8 @@ try {
     if (-not (Test-Path -LiteralPath $builtApk)) { throw 'Gradle completed without producing the expected APK.' }
     $artifactPath = Join-Path $artifactRoot 'steam-achievements-test.apk'
     Copy-Item -LiteralPath $builtApk -Destination $artifactPath -Force
+    # Turns the positions in this build's crash logs back into source lines.
+    Copy-Item -LiteralPath (Join-Path $androidRoot 'app/build/generated/sourcemaps/react/release/index.android.bundle.map') -Destination (Join-Path $artifactRoot 'steam-achievements-test.map') -Force
 
     $buildTools = Get-ChildItem -LiteralPath (Join-Path $AndroidSdk 'build-tools') -Directory |
         Where-Object { $_.Name -match '^\d+\.\d+\.\d+$' } |

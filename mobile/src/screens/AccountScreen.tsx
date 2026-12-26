@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Linking, ScrollView, Text, View } from 'react-native';
 import { useAuth } from '../auth/AuthContext';
 import BackendSettings from '../components/BackendSettings';
+import CrashLogs from '../components/CrashLogs';
 import { Art, Button, ModeBanner, Notice, PageTitle, Screen, SectionTitle } from '../components/ui';
 import { errorMessage } from '../lib/data';
 
@@ -15,6 +16,7 @@ export default function AccountScreen() {
     {error || authError ? <Notice error>{error ?? authError ?? ''}</Notice> : null}
     {mode !== 'signed-in' ? <Button busy={authBusy} onPress={() => void run(signIn)} icon="logo-steam">Sign in with Steam</Button> : <Button secondary icon="open-outline" onPress={() => void run(async () => { await Linking.openURL(`https://steamcommunity.com/profiles/${user?.steamId}`); })}>Open Steam profile</Button>}
     <SectionTitle>Server connection</SectionTitle><BackendSettings />
+    <SectionTitle>Crash log</SectionTitle><CrashLogs />
     <SectionTitle>About your data</SectionTitle>
     <Text className="mb-5 text-base leading-6 text-steam-muted">Steam and RetroAchievements progress comes from their public APIs. Uploaded photos and videos belong to your signed-in Steam account. The mobile app stores its session securely on this device.</Text>
     <Button secondary icon="log-out-outline" busy={authBusy} onPress={() => void run(signOut)}>{mode === 'signed-in' ? 'Sign out' : 'Back to sign in'}</Button>

@@ -9,13 +9,14 @@ import './global.css';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider } from './src/auth/AuthContext';
+import CrashBoundary from './src/components/CrashBoundary';
 import MobileApp from './src/screens/MobileApp';
 
 export default function App() {
   return (
     <SafeAreaProvider>
       <StatusBar style="light" />
-      <AuthProvider><MobileApp /></AuthProvider>
+      <CrashBoundary><AuthProvider><MobileApp /></AuthProvider></CrashBoundary>
     </SafeAreaProvider>
   );
 }

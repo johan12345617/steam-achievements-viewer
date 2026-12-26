@@ -5,6 +5,7 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAuth } from '../auth/AuthContext';
 import { Art, Empty, Icon, LoadError, Loading, ModeBanner, PageTitle, Progress, Screen, SectionTitle } from '../components/ui';
 import GameRow from '../components/GameRow';
+import { normalizeDashboard } from '../lib/achievements';
 import { dateLabel, percentage, useLoad } from '../lib/data';
 import { demoDashboard } from '../lib/demo';
 import { Dashboard, RootStackParams } from '../lib/types';
@@ -12,7 +13,7 @@ import { Dashboard, RootStackParams } from '../lib/types';
 export default function DashboardScreen() {
   const { api, user, mode, apiBase } = useAuth();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParams>>();
-  const state = useLoad(`${mode}:${user?.steamId}:${apiBase}:dashboard`, () => mode === 'demo' ? Promise.resolve(demoDashboard) : api.get<Dashboard>(`/steam/dashboard/${user?.steamId}`));
+  const state = useLoad(`${mode}:${user?.steamId}:${apiBase}:dashboard`, () => mode === 'demo' ? Promise.resolve(demoDashboard) : api.get<Dashboard>(`/steam/dashboard/${user?.steamId}`).then(normalizeDashboard));
   const { data } = state;
   const rate = data ? percentage(data.unlockedAchievements, data.totalAchievements) : 0;
   return <Screen><FlatList data={data?.recentUnlocks ?? []} keyExtractor={item => `${item.game.appid}:${item.achievement.apiName}`} refreshing={state.refreshing} onRefresh={() => void state.reload()}

@@ -4,6 +4,7 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useAuth } from '../auth/AuthContext';
 import AchievementList from '../components/AchievementList';
 import { Art, DetailHeader, LoadError, Loading, ModeBanner, Notice, Progress, Screen } from '../components/ui';
+import { normalizeGameDetail } from '../lib/achievements';
 import { gameImage, hours, percentage, useLoad } from '../lib/data';
 import { demoAchievements } from '../lib/demo';
 import { GameDetail, RootStackParams } from '../lib/types';
@@ -11,7 +12,7 @@ import { GameDetail, RootStackParams } from '../lib/types';
 export default function GameScreen({ route, navigation }: NativeStackScreenProps<RootStackParams, 'Game'>) {
   const { game } = route.params;
   const { api, user, mode, apiBase } = useAuth();
-  const state = useLoad(`${mode}:${user?.steamId}:${apiBase}:game:${game.appid}`, () => mode === 'demo' ? Promise.resolve({ gameName: game.name ?? 'Sample game', achievements: demoAchievements(game.appid) } as GameDetail) : api.get<GameDetail>(`/steam/achievements/${game.appid}/${user?.steamId}`));
+  const state = useLoad(`${mode}:${user?.steamId}:${apiBase}:game:${game.appid}`, () => mode === 'demo' ? Promise.resolve({ gameName: game.name ?? 'Sample game', achievements: demoAchievements(game.appid) } as GameDetail) : api.get<GameDetail>(`/steam/achievements/${game.appid}/${user?.steamId}`).then(normalizeGameDetail));
   const achievements = state.data?.achievements ?? [];
   const unlocked = achievements.filter(a => a.achieved).length;
   const title = state.data?.gameName || game.name || `Game ${game.appid}`;
